@@ -56,3 +56,11 @@ if site_code ==200 :
     print("🟢 OK: site is healthy")
 else:
     print("saab chana si")
+
+#list 
+
+Server_list = ["web-01", "web-02", "web-03"]
+print(Server_list)
+print(Server_list[1])
+print(Server_list[0:2])
+print(len(Server_list[1]))
