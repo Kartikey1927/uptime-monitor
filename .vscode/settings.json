@@ -1,0 +1,7 @@
+{
+    "python-envs.defaultEnvManager": "ms-python.python:venv",
+    "python.defaultInterpreterPath": "${workspaceFolder}/three-tier-app/backend/.venv/bin/python",
+    "python.analysis.extraPaths": [
+        "${workspaceFolder}/three-tier-app/backend/.venv/lib/python3.15/site-packages"
+    ]
+}
