@@ -1,0 +1,87 @@
+# =====================================================================
+# docker-compose.yml - runs the whole three-tier app with one command:
+#     docker compose up -d --build
+# Stop everything (data is kept):
+#     docker compose down
+# =====================================================================
+
+name: inventory
+
+services:
+
+  # ------------------------------------------------------------------
+  # Tier 3: Database (official image, no build needed)
+  # ------------------------------------------------------------------
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - db-data:/var/lib/postgresql/data                              # the data (stateful)
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # runs on first start
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - db-net                       # private: only the backend can reach it
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------
+  # Tier 2: Backend (built from backend/Dockerfile)
+  # ------------------------------------------------------------------
+  backend:
+    build: ./backend
+    image: inventory-backend:0.2
+    environment:
+      DB_HOST: db                    # the service name above = its hostname
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy   # wait until PostgreSQL is ready
+    networks:
+      - frontend-net                 # reachable by the frontend
+      - db-net                       # can reach the database
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------
+  # Tier 1: Frontend (built from frontend/Dockerfile)
+  # ------------------------------------------------------------------
+  frontend:
+    build: ./frontend
+    image: inventory-frontend:0.2
+    environment:
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "8080:80"                    # the ONLY port published to your Mac
+    depends_on:
+      backend:
+        condition: service_healthy   # wait until the API is healthy
+    networks:
+      - frontend-net
+    restart: unless-stopped
+
+# ----------------------------------------------------------------------
+# Networks = your two subnets
+# ----------------------------------------------------------------------
+networks:
+  frontend-net:
+    ipam:
+      config:
+        - subnet: 10.10.1.0/24
+  db-net:
+    ipam:
+      config:
+        - subnet: 10.10.3.0/24
+
+# ----------------------------------------------------------------------
+# Named volume for the database files
+# ----------------------------------------------------------------------
+volumes:
+  db-data:
