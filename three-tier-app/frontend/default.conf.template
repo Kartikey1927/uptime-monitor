@@ -1,0 +1,42 @@
+# nginx config for the frontend (tier 1).
+# The official nginx image fills in ${BACKEND_URL} from an environment
+# variable when the container starts, so the same image works on Docker,
+# minikube and AWS - only the variable changes.
+
+server {
+    listen 80;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Don't advertise the nginx version in error pages and headers
+    server_tokens off;
+
+    # The web page itself
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # API calls: forward to the backend (reverse proxy)
+    location /api/ {
+        proxy_pass ${BACKEND_URL};
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout    30s;
+    }
+
+    # Backend readiness, used by the status badge on the page
+    location = /ready {
+        proxy_pass ${BACKEND_URL};
+    }
+
+    # nginx's own health check (does not depend on the backend)
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+}

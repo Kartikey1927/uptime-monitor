@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Server Inventory</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #1e293b; --border: #334155;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+      --ok: #22c55e; --bad: #ef4444; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 16px 32px; border-bottom: 1px solid var(--border); background: var(--panel);
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    main { max-width: 960px; margin: 32px auto; padding: 0 16px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 24px; }
+    .card h2 { margin: 0 0 16px; font-size: 16px; color: var(--muted); font-weight: 600; }
+    .status { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); }
+    .status.ok { color: var(--ok); border-color: var(--ok); }
+    .status.bad { color: var(--bad); border-color: var(--bad); }
+    form { display: grid; grid-template-columns: 2fr 2fr 1fr auto; gap: 12px; }
+    input, select, button {
+      font: inherit; padding: 10px 12px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    button { background: var(--accent); color: #0f172a; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { opacity: 0.9; }
+    button.danger { background: transparent; color: var(--bad); border: 1px solid var(--bad); padding: 6px 10px; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); font-size: 14px; }
+    th { color: var(--muted); font-weight: 600; }
+    .env { font-size: 12px; padding: 2px 8px; border-radius: 4px; font-weight: 600; }
+    .env.prod { background: rgba(239, 68, 68, .15); color: var(--bad); }
+    .env.staging { background: rgba(245, 158, 11, .15); color: var(--warn); }
+    .env.dev { background: rgba(34, 197, 94, .15); color: var(--ok); }
+    .message { margin-top: 12px; font-size: 14px; min-height: 20px; }
+    .message.error { color: var(--bad); }
+    .message.success { color: var(--ok); }
+    .empty { color: var(--muted); text-align: center; padding: 24px; }
+    @media (max-width: 700px) { form { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🖥️ Server Inventory</h1>
+    <span id="status" class="status">checking…</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Add a server</h2>
+      <form id="add-form">
+        <input id="name" placeholder="Name, e.g. web-03" required maxlength="100">
+        <input id="ip" placeholder="IP address, e.g. 10.0.1.12">
+        <select id="environment">
+          <option value="prod">prod</option>
+          <option value="staging">staging</option>
+          <option value="dev" selected>dev</option>
+        </select>
+        <button type="submit">Add</button>
+      </form>
+      <div id="form-message" class="message"></div>
+    </section>
+
+    <section class="card">
+      <div class="toolbar">
+        <h2 style="margin:0">Servers (<span id="count">0</span>)</h2>
+        <select id="filter">
+          <option value="">All environments</option>
+          <option value="prod">prod</option>
+          <option value="staging">staging</option>
+          <option value="dev">dev</option>
+        </select>
+      </div>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Name</th><th>IP address</th><th>Environment</th><th>Added</th><th></th></tr>
+        </thead>
+        <tbody id="servers"></tbody>
+      </table>
+      <div id="list-message" class="message"></div>
+    </section>
+  </main>
+
+  <script>
+    // All API calls go to the SAME address as this page (/api/...).
+    // nginx forwards them to the backend, so the browser never talks to the backend directly.
+    const API = "/api/servers";
+
+    const $ = (id) => document.getElementById(id);
+
+    function showMessage(element, text, type) {
+      element.textContent = text;
+      element.className = "message " + (type || "");
+    }
+
+    // Turn {"name": "...", "ip_address": "..."} errors into one readable line
+    function describeError(body) {
+      if (body && body.details) {
+        return Object.entries(body.details).map(([field, msg]) => `${field} ${msg}`).join("; ");
+      }
+      return (body && body.error) || "something went wrong";
+    }
+
+    async function checkStatus() {
+      const badge = $("status");
+      try {
+        const response = await fetch("/ready");
+        const ok = response.ok;
+        badge.textContent = ok ? "● backend & database OK" : "● database unreachable";
+        badge.className = "status " + (ok ? "ok" : "bad");
+      } catch {
+        badge.textContent = "● backend unreachable";
+        badge.className = "status bad";
+      }
+    }
+
+    async function loadServers() {
+      const filter = $("filter").value;
+      const url = filter ? `${API}?environment=${encodeURIComponent(filter)}` : API;
+      const tbody = $("servers");
+      try {
+        const response = await fetch(url);
+        const body = await response.json();
+        if (!response.ok) throw new Error(describeError(body));
+
+        tbody.innerHTML = "";
+        $("count").textContent = body.length;
+        if (body.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty">No servers yet</td></tr>';
+        }
+        for (const server of body) {
+          tbody.appendChild(renderRow(server));
+        }
+        showMessage($("list-message"), "");
+      } catch (err) {
+        showMessage($("list-message"), "Could not load servers: " + err.message, "error");
+      }
+    }
+
+    // Build a table row with textContent (never innerHTML with user data -> safe from XSS)
+    function renderRow(server) {
+      const row = document.createElement("tr");
+      const cells = [
+        server.id,
+        server.name,
+        server.ip_address || "—",
+        null,
+        new Date(server.created_at).toLocaleString(),
+      ];
+      cells.forEach((value, index) => {
+        const td = document.createElement("td");
+        if (index === 3) {
+          const tag = document.createElement("span");
+          tag.className = "env " + server.environment;
+          tag.textContent = server.environment;
+          td.appendChild(tag);
+        } else {
+          td.textContent = value;
+        }
+        row.appendChild(td);
+      });
+
+      const actions = document.createElement("td");
+      const del = document.createElement("button");
+      del.className = "danger";
+      del.textContent = "Delete";
+      del.addEventListener("click", () => deleteServer(server));
+      actions.appendChild(del);
+      row.appendChild(actions);
+      return row;
+    }
+
+    async function addServer(event) {
+      event.preventDefault();  // stop the browser reloading the page
+      const payload = {
+        name: $("name").value,
+        ip_address: $("ip").value,
+        environment: $("environment").value,
+      };
+      try {
+        const response = await fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(describeError(body));
+
+        showMessage($("form-message"), `Added ${body.name} (id ${body.id})`, "success");
+        $("add-form").reset();
+        loadServers();
+      } catch (err) {
+        showMessage($("form-message"), "Not added: " + err.message, "error");
+      }
+    }
+
+    async function deleteServer(server) {
+      if (!confirm(`Delete ${server.name}?`)) return;
+      try {
+        const response = await fetch(`${API}/${server.id}`, { method: "DELETE" });
+        if (!response.ok && response.status !== 404) {
+          const body = await response.json();
+          throw new Error(describeError(body));
+        }
+        loadServers();
+      } catch (err) {
+        showMessage($("list-message"), "Delete failed: " + err.message, "error");
+      }
+    }
+
+    $("add-form").addEventListener("submit", addServer);
+    $("filter").addEventListener("change", loadServers);
+
+    checkStatus();
+    loadServers();
+    setInterval(checkStatus, 15000);  // re-check health every 15 seconds
+  </script>
+</body>
+</html>
