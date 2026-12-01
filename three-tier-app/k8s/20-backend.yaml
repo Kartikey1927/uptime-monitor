@@ -1,0 +1,68 @@
+# =====================================================================
+# Tier 2: Backend (Flask API) on Kubernetes
+#   - Deployment: runs 2 copies (Pods) of inventory-backend
+#   - Service "backend": stable name the frontend uses (backend:8000)
+# =====================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: inventory
+  labels:
+    app: backend
+spec:
+  replicas: 2                      # 2 copies: if one dies, the other keeps serving
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      securityContext:
+        runAsNonRoot: true         # refuse to start if the image tries to run as root
+        runAsUser: 10001           # the "appuser" ID from the backend Dockerfile
+      containers:
+        - name: backend
+          image: inventory-backend:0.2
+          imagePullPolicy: IfNotPresent   # use the image we loaded into minikube
+          ports:
+            - containerPort: 8000
+          env:
+            - name: DB_HOST
+              value: db            # the database Service's name
+            - name: DB_PORT
+              value: "5432"
+          envFrom:
+            - secretRef:
+                name: db-credentials   # adds DB_NAME, DB_USER, DB_PASSWORD
+          readinessProbe:          # can it serve traffic? (checks the database too)
+            httpGet:
+              path: /ready
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:           # is the process alive? (restart it if not)
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits:   {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: inventory
+spec:
+  type: ClusterIP                  # internal only
+  selector:
+    app: backend
+  ports:
+    - port: 8000
+      targetPort: 8000
