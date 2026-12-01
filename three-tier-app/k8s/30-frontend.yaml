@@ -1,8 +1,8 @@
 # =====================================================================
 # Tier 1: Frontend (nginx + web page) on Kubernetes
 #   - Deployment: runs the nginx Pod
-#   - Service "frontend": the app's entry point (NodePort = reachable
-#     from outside the cluster)
+#   - Service "frontend": internal address; users come in through
+#     the Ingress (40-ingress.yaml), not directly
 # =====================================================================
 
 apiVersion: apps/v1
@@ -52,10 +52,9 @@ metadata:
   name: frontend
   namespace: inventory
 spec:
-  type: NodePort                   # reachable from outside the cluster
+  type: ClusterIP                  # internal only - the Ingress is the way in
   selector:
     app: frontend
   ports:
     - port: 80
       targetPort: 80
-      nodePort: 30080              # fixed outside port (allowed range 30000-32767)

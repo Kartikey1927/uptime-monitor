@@ -1,0 +1,23 @@
+# =====================================================================
+# Ingress: the HTTP "front door" of the cluster.
+# Sends requests for http://inventory.local to the frontend Service.
+# Needs an Ingress controller (minikube: `minikube addons enable ingress`).
+# =====================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: inventory
+  namespace: inventory
+spec:
+  ingressClassName: nginx          # which Ingress controller handles this
+  rules:
+    - host: inventory.local        # the website name users type
+      http:
+        paths:
+          - path: /
+            pathType: Prefix       # "/" and everything under it
+            backend:
+              service:
+                name: frontend     # send traffic to the frontend Service
+                port:
+                  number: 80
