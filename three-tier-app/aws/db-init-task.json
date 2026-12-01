@@ -1,0 +1,37 @@
+{
+  "family": "inventory-db-init",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": { "cpuArchitecture": "ARM64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/inventoryTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "db-init",
+      "image": "public.ecr.aws/docker/library/postgres:16",
+      "essential": true,
+      "command": [
+        "psql", "-v", "ON_ERROR_STOP=1", "-c",
+        "CREATE TABLE IF NOT EXISTS servers (id SERIAL PRIMARY KEY, name TEXT NOT NULL, ip_address TEXT, environment TEXT, created_at TIMESTAMP DEFAULT NOW()); INSERT INTO servers (name, ip_address, environment) SELECT * FROM (VALUES ('web-01','10.0.1.10','prod'), ('web-02','10.0.1.11','prod'), ('db-dev','10.0.3.20','dev')) AS seed(name, ip_address, environment) WHERE NOT EXISTS (SELECT 1 FROM servers); SELECT id, name, ip_address, environment FROM servers ORDER BY id;"
+      ],
+      "environment": [
+        { "name": "PGHOST", "value": "DB_ENDPOINT" },
+        { "name": "PGUSER", "value": "appuser" },
+        { "name": "PGDATABASE", "value": "appdb" },
+        { "name": "PGSSLMODE", "value": "require" }
+      ],
+      "secrets": [
+        { "name": "PGPASSWORD", "valueFrom": "SECRET_ARN:password::" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/inventory",
+          "awslogs-region": "eu-west-1",
+          "awslogs-stream-prefix": "db-init"
+        }
+      }
+    }
+  ]
+}
