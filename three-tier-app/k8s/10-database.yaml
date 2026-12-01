@@ -1,0 +1,101 @@
+# =====================================================================
+# Tier 3: Database (PostgreSQL) on Kubernetes
+#   - PersistentVolumeClaim: disk storage that survives Pod restarts
+#   - Deployment: runs 1 PostgreSQL Pod
+#   - Service "db": a stable name the backend uses to find the database
+# Needs (created with kubectl, not stored in Git):
+#   - Secret    db-credentials  (DB_NAME, DB_USER, DB_PASSWORD)
+#   - ConfigMap db-init         (init.sql)
+# =====================================================================
+
+# --- Storage: ask the cluster for 1 GB of disk ----------------------------
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: db-data
+  namespace: inventory
+spec:
+  accessModes:
+    - ReadWriteOnce          # one Node can read/write it at a time
+  resources:
+    requests:
+      storage: 1Gi
+---
+# --- The PostgreSQL Pod (managed by a Deployment) -------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: db
+  namespace: inventory
+  labels:
+    app: db
+spec:
+  replicas: 1                # databases run as ONE copy here (stateful)
+  strategy:
+    type: Recreate           # stop the old Pod before starting a new one,
+                             # so two Pods never use the same disk at once
+  selector:
+    matchLabels:
+      app: db
+  template:                  # the blueprint for each Pod
+    metadata:
+      labels:
+        app: db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports:
+            - containerPort: 5432
+          env:               # map our Secret's keys to the names postgres expects
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef: {name: db-credentials, key: DB_NAME}
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: {name: db-credentials, key: DB_USER}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: db-credentials, key: DB_PASSWORD}
+            - name: PGDATA   # keep data in a sub-folder of the volume
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          readinessProbe:    # "ready for traffic?" (like the compose healthcheck)
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:     # "still alive?" - if not, Kubernetes restarts it
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits:   {cpu: 500m, memory: 512Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: db-data
+        - name: init
+          configMap:
+            name: db-init
+---
+# --- Service: stable address "db:5432" inside the cluster -----------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: inventory
+spec:
+  type: ClusterIP            # internal only - not reachable from outside
+  selector:
+    app: db                  # send traffic to Pods labelled app=db
+  ports:
+    - port: 5432
+      targetPort: 5432

@@ -1,0 +1,5 @@
+# A namespace = a separate "folder" in the cluster for our app.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inventory
